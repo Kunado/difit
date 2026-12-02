@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -118,6 +118,21 @@ function fakeServer(initial: Array<FakeSession | PendingSession>) {
   return { open, requests, listRequests, state };
 }
 
+// The links to a review page (/s/<id>/), as opposed to the one to the PR on GitHub.
+const reviewPageLinks = () =>
+  screen
+    .queryAllByRole('link')
+    .map((link) => link.getAttribute('href'))
+    .filter((href) => href?.startsWith('/s/'));
+
+const rowOf = (label: string) => {
+  const row = screen.getByText(label).closest('li');
+  if (!row) {
+    throw new Error(`no row for ${label}`);
+  }
+  return row;
+};
+
 let visibility: DocumentVisibilityState = 'visible';
 
 function setVisibility(state: DocumentVisibilityState) {
@@ -163,21 +178,21 @@ describe('SessionList', () => {
     expect(screen.queryByText(/Could not load/)).not.toBeInTheDocument();
   });
 
-  it('shows a PR being restored as restoring, without a link or a Close button', async () => {
+  it('shows a PR being restored as restoring, without a review page link or a Close button', async () => {
     fakeServer([ALPHA, RESTORING]);
 
     render(<SessionList />);
 
     expect(await screen.findByText(RESTORING.label)).toBeInTheDocument();
     expect(screen.getByText(/Restoring/)).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /octo\/gamma#3/ })).not.toBeInTheDocument();
+    expect(reviewPageLinks()).toEqual([ALPHA.url]);
     // The server answers 409 to a DELETE while the PR is being created, and the list
     // cannot tell a PR waiting to be restored from one being restored.
     expect(screen.queryByRole('button', { name: 'Close octo/gamma#3' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Close octo/alpha#1' })).toBeInTheDocument();
   });
 
-  it('shows a PR that failed to restore as failed with the server error, without a link', async () => {
+  it('shows a PR that failed to restore as failed with the server error, without a review page link', async () => {
     fakeServer([FAILED]);
 
     render(<SessionList />);
@@ -185,7 +200,7 @@ describe('SessionList', () => {
     expect(await screen.findByText(FAILED.label)).toBeInTheDocument();
     expect(screen.getByText(/Failed/)).toBeInTheDocument();
     expect(screen.getByText(FAILED.error ?? '')).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /octo\/delta#4/ })).not.toBeInTheDocument();
+    expect(reviewPageLinks()).toEqual([]);
     expect(screen.queryByText(/Restoring/)).not.toBeInTheDocument();
   });
 
@@ -240,6 +255,103 @@ describe('SessionList', () => {
       'href',
       '/s/bbbbbbbbbbbbbbbb/',
     );
+  });
+
+  describe('the link to the PR on GitHub', () => {
+    const githubLinkOf = (label: string) =>
+      within(rowOf(label)).getByRole('link', { name: 'GitHub' });
+
+    it('is on every row, open, restoring, or failed, and opens GitHub in a new tab', async () => {
+      fakeServer([ALPHA, RESTORING, FAILED]);
+
+      render(<SessionList />);
+
+      await screen.findByText(ALPHA.label);
+      for (const session of [ALPHA, RESTORING, FAILED]) {
+        const link = githubLinkOf(session.label);
+        expect(link).toHaveAttribute('href', session.prUrl);
+        expect(link).toHaveAttribute('target', '_blank');
+        expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+      }
+    });
+
+    it('sits beside the review page link, not inside it, so a click cannot open the review page', async () => {
+      fakeServer([ALPHA]);
+
+      render(<SessionList />);
+
+      const reviewLink = await screen.findByRole('link', { name: /octo\/alpha#1/ });
+      const githubLink = githubLinkOf(ALPHA.label);
+      expect(reviewLink).not.toContainElement(githubLink);
+      expect(githubLink.closest('a[href^="/s/"]')).toBeNull();
+      expect(githubLink.parentElement).toBe(reviewLink.parentElement);
+      // The accessible names stay apart, so a name match on the PR label finds one link.
+      expect(screen.getAllByRole('link', { name: /octo\/alpha#1/ })).toEqual([reviewLink]);
+      expect(githubLink).not.toHaveAccessibleName(/octo\/alpha#1/);
+    });
+
+    it('keeps the GitHub link when a restoring row becomes open', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      const server = fakeServer([RESTORING]);
+      render(<SessionList />);
+      await screen.findByText(/Restoring/);
+      expect(githubLinkOf(RESTORING.label)).toHaveAttribute('href', RESTORING.prUrl);
+
+      server.open.splice(0, 1, {
+        id: RESTORING.id,
+        url: '/s/cccccccccccccccc/',
+        prUrl: RESTORING.prUrl,
+        label: RESTORING.label,
+        title: 'Gamma is open',
+        createdAt: '2026-11-24T07:08:09.000Z',
+      });
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+
+      await screen.findByRole('link', { name: /octo\/gamma#3/ });
+      expect(githubLinkOf(RESTORING.label)).toHaveAttribute('href', RESTORING.prUrl);
+    });
+
+    it('is left out for a row without a prUrl or with one that is not http or https', async () => {
+      fakeServer([
+        {
+          ...ALPHA,
+          id: '1111111111111111',
+          label: 'octo/none#1',
+          prUrl: undefined,
+        } as unknown as FakeSession,
+        { ...ALPHA, id: '2222222222222222', label: 'octo/js#2', prUrl: 'javascript:alert(1)' },
+        { ...ALPHA, id: '3333333333333333', label: 'octo/ftp#3', prUrl: 'ftp://example.com/x' },
+        { ...ALPHA, id: '4444444444444444', label: 'octo/num#4', prUrl: 42 as unknown as string },
+        {
+          ...ALPHA,
+          id: '5555555555555555',
+          label: 'octo/ok#5',
+          prUrl: 'http://ghe.example/o/r/pull/5',
+        },
+      ]);
+
+      render(<SessionList />);
+
+      await screen.findByText('octo/ok#5');
+      for (const label of ['octo/none#1', 'octo/js#2', 'octo/ftp#3', 'octo/num#4']) {
+        expect(within(rowOf(label)).queryByRole('link', { name: 'GitHub' })).toBeNull();
+        // The row itself still lists, with its review page link.
+        expect(within(rowOf(label)).getByRole('link', { name: new RegExp(label) })).toBeDefined();
+      }
+      expect(githubLinkOf('octo/ok#5')).toHaveAttribute('href', 'http://ghe.example/o/r/pull/5');
+    });
+
+    it('does not stop the Close button from closing the row', async () => {
+      fakeServer([ALPHA, FAILED]);
+      const user = userEvent.setup();
+      render(<SessionList />);
+      await screen.findByText(FAILED.label);
+
+      await user.click(screen.getByRole('button', { name: 'Close octo/delta#4' }));
+
+      await waitFor(() => expect(screen.queryByText(FAILED.label)).not.toBeInTheDocument());
+      expect(githubLinkOf(ALPHA.label)).toBeInTheDocument();
+    });
   });
 
   it('closes a PR with a DELETE the server accepts from a browser page, then drops its row', async () => {

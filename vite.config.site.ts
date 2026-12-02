@@ -4,6 +4,8 @@ import { resolve } from 'path';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
+import { removePwaFilesFromBuild } from './dev/site-public-files.js';
+
 const siteBasePath =
   process.env.SITE_BASE_PATH ?? (process.env.GITHUB_PAGES === 'true' ? '/difit/' : '/');
 
@@ -41,6 +43,12 @@ export default defineConfig({
       },
       closeBundle() {
         writeFileSync(resolve(__dirname, 'dist/site/.nojekyll'), '', 'utf8');
+      },
+    },
+    {
+      name: 'remove-pwa-files-from-site-build',
+      closeBundle() {
+        removePwaFilesFromBuild(resolve(__dirname, 'dist/site'));
       },
     },
   ],

@@ -4,9 +4,10 @@ import { Logo } from './Logo';
 
 /**
  * One saved PR, as GET /api/sessions reports it. Only an open one has a page to link; a
- * restoring one is still being fetched, and a failed one could not be.
+ * restoring one is still being fetched, and a failed one could not be. Every row can link
+ * to the PR on GitHub, when the server gave an http or https prUrl.
  */
-type SessionSummary = { id: string; label: string } & (
+type SessionSummary = { id: string; label: string; prUrl: string | undefined } & (
   | { status: 'open'; url: string; title: string | undefined; createdAt: string }
   | { status: 'restoring' }
   | { status: 'failed'; error: string | undefined }
@@ -19,6 +20,19 @@ const stringField = (item: object, key: string): string | undefined => {
   return typeof value === 'string' ? value : undefined;
 };
 
+// The href of a link that opens in a new tab: a javascript: or data: URL must not get there.
+function webUrl(value: string | undefined): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  try {
+    const { protocol } = new URL(value);
+    return protocol === 'http:' || protocol === 'https:' ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function parseSession(item: unknown): SessionSummary | null {
   if (typeof item !== 'object' || item === null) {
     return null;
@@ -28,17 +42,18 @@ function parseSession(item: unknown): SessionSummary | null {
   if (!id || !label) {
     return null;
   }
+  const prUrl = webUrl(stringField(item, 'prUrl'));
   const status = stringField(item, 'status');
   if (status === 'restoring') {
-    return { id, label, status };
+    return { id, label, prUrl, status };
   }
   if (status === 'failed') {
-    return { id, label, status, error: stringField(item, 'error') };
+    return { id, label, prUrl, status, error: stringField(item, 'error') };
   }
   const url = stringField(item, 'url');
   const createdAt = stringField(item, 'createdAt');
   return url && createdAt
-    ? { id, label, status: 'open', url, title: stringField(item, 'title'), createdAt }
+    ? { id, label, prUrl, status: 'open', url, title: stringField(item, 'title'), createdAt }
     : null;
 }
 
@@ -220,6 +235,17 @@ export function SessionList() {
                       </span>
                     )}
                   </div>
+                )}
+                {session.prUrl && (
+                  // Beside the review page link, not inside it: a click here must not open /s/<id>/.
+                  <a
+                    href={session.prUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="shrink-0 rounded border border-github-border px-3 py-1 text-sm text-github-text-secondary transition-colors hover:border-github-text-secondary hover:text-github-text-primary"
+                  >
+                    GitHub
+                  </a>
                 )}
                 {session.status !== 'restoring' && (
                   <button
