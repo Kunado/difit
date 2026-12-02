@@ -118,6 +118,32 @@ The server saves the PRs it has open to `~/.difit/prs.json` (or `$DIFIT_CONFIG_D
 
 Tools can add a PR without the CLI by sending `POST /api/sessions` with `{"prUrl": "...", "commentImports": [...], "clean": false}`; the response holds the page's `url`. `GET /api/sessions` lists the saved PRs with a `status` of `open` (with the page's `url`), `restoring`, or `failed` (with an `error`).
 
+### PR List and Review Page
+
+The list at `/` shows each open PR with its title, a `GitHub` link to the PR on GitHub (it opens in a new tab), a review button, and a `Close` button. A PR that is still being reopened (Restoring…) has no page yet, and one that could not be reopened (Failed) shows the error; neither has a review button. The list is polled, so a PR added, closed, or marked elsewhere shows up within a few seconds.
+
+Each review page at `/s/<id>/` has a bar above the diff with `← PRs` (back to the list), `GitHub` (the PR on GitHub), and the same review button. A single-review server (`difit .`, stdin, `--standalone`) has no such bar, and neither has the list at `/`.
+
+### Review Marks and Bots
+
+The review button marks a PR as reviewed:
+
+- `Mark reviewed`: no mark yet. A click marks the PR as reviewed.
+- `Reviewed`: marked as reviewed. A click clears the mark.
+- `Picked up by Bot`: a bot took the mark (see below). A click clears the mark, so the PR is not reviewed again.
+
+The mark is kept in `prs.json` (as the `review` field of the PR), so it survives a restart, and it goes away with the PR when the PR is closed. The server has the same marks in `GET /api/sessions` and sets them with `PUT /api/sessions/:id/review` (`{"state": "done"}` or `{"state": "none"}`).
+
+A bot can poll the running server for marked PRs with `difit review`. It only asks the running server: it never starts one and never runs `gh`.
+
+```sh
+difit review list --done --json
+difit review ack --pr https://github.com/owner/repo/pull/123
+```
+
+- `difit review list [--done] [--json]` lists the PRs of the running server, nothing (`[]` with `--json`, exit code 0) when no server is running. `--done` keeps the open PRs marked as reviewed that no bot took yet. `--json` prints `[{ "url", "id", "label", "doneAt", "commentCount", "state" }]`: `url` is the GitHub PR URL, `commentCount` the number of comments the server holds for the PR, and `doneAt` the time of the mark, which a bot can use to tell one marking from the next (marking a PR again sets a new `doneAt`).
+- `difit review ack --pr <url>` takes the mark of that PR (`Picked up by Bot`, and the PR leaves `list --done`). It exits with code 1 when the PR is not marked as reviewed, which includes a second `ack`.
+
 ### Comments on a Running Server
 
 `difit comment` adds, reads, and resolves comments on a running server. `--port` targets a single-review server; `--session <id>` or `--pr <url>` targets one PR on the multi-PR server, found through its state file (or on `--port` when given).
