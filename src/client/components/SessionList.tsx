@@ -1,37 +1,31 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
+
+import { useVisiblePolling } from '../hooks/useVisiblePolling';
+import { putReview } from '../utils/reviewApi';
+import { parseReview, stringField, webUrl, type ReviewInfo } from '../utils/sessionInfo';
 
 import { Logo } from './Logo';
+import { ReviewButton } from './ReviewButton';
 
 /**
  * One saved PR, as GET /api/sessions reports it. Only an open one has a page to link; a
  * restoring one is still being fetched, and a failed one could not be. Every row can link
- * to the PR on GitHub, when the server gave an http or https prUrl.
+ * to the PR on GitHub, when the server gave an http or https prUrl. An open one also has
+ * a review mark.
  */
 type SessionSummary = { id: string; label: string; prUrl: string | undefined } & (
-  | { status: 'open'; url: string; title: string | undefined; createdAt: string }
+  | {
+      status: 'open';
+      url: string;
+      title: string | undefined;
+      createdAt: string;
+      review: ReviewInfo;
+    }
   | { status: 'restoring' }
   | { status: 'failed'; error: string | undefined }
 );
 
 const POLL_INTERVAL_MS = 3000;
-
-const stringField = (item: object, key: string): string | undefined => {
-  const value: unknown = Reflect.get(item, key);
-  return typeof value === 'string' ? value : undefined;
-};
-
-// The href of a link that opens in a new tab: a javascript: or data: URL must not get there.
-function webUrl(value: string | undefined): string | undefined {
-  if (value === undefined) {
-    return undefined;
-  }
-  try {
-    const { protocol } = new URL(value);
-    return protocol === 'http:' || protocol === 'https:' ? value : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 function parseSession(item: unknown): SessionSummary | null {
   if (typeof item !== 'object' || item === null) {
@@ -53,7 +47,16 @@ function parseSession(item: unknown): SessionSummary | null {
   const url = stringField(item, 'url');
   const createdAt = stringField(item, 'createdAt');
   return url && createdAt
-    ? { id, label, prUrl, status: 'open', url, title: stringField(item, 'title'), createdAt }
+    ? {
+        id,
+        label,
+        prUrl,
+        status: 'open',
+        url,
+        title: stringField(item, 'title'),
+        createdAt,
+        review: parseReview(Reflect.get(item, 'review')),
+      }
     : null;
 }
 
@@ -84,6 +87,7 @@ export function SessionList() {
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [closeError, setCloseError] = useState<string | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
   const [prListWarning, setPrListWarning] = useState<string | null>(null);
 
   // The list works without it, so a failed read keeps the last warning until the next poll.
@@ -112,34 +116,7 @@ export function SessionList() {
   }, [refreshWarning]);
 
   // Polling is enough for a list that changes only when someone adds or closes a PR.
-  // A hidden tab stops polling and catches up when shown again.
-  useEffect(() => {
-    let timer: ReturnType<typeof setInterval> | undefined;
-    const start = () => {
-      void refresh();
-      timer = setInterval(() => void refresh(), POLL_INTERVAL_MS);
-    };
-    const stop = () => {
-      clearInterval(timer);
-      timer = undefined;
-    };
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
-        stop();
-      } else if (timer === undefined) {
-        start();
-      }
-    };
-
-    if (document.visibilityState !== 'hidden') {
-      start();
-    }
-    document.addEventListener('visibilitychange', onVisibilityChange);
-    return () => {
-      stop();
-      document.removeEventListener('visibilitychange', onVisibilityChange);
-    };
-  }, [refresh]);
+  useVisiblePolling(refresh, POLL_INTERVAL_MS);
 
   const close = async (session: SessionSummary) => {
     setCloseError(null);
@@ -156,6 +133,21 @@ export function SessionList() {
       setSessions((current) => current?.filter(({ id }) => id !== session.id) ?? current);
     } catch {
       setCloseError(`Could not close ${session.label}.`);
+    }
+  };
+
+  const changeReview = async (session: SessionSummary, next: 'done' | 'none') => {
+    setReviewError(null);
+    try {
+      const review = await putReview(`/api/sessions/${session.id}/review`, next);
+      setSessions(
+        (current) =>
+          current?.map((row) =>
+            row.id === session.id && row.status === 'open' ? { ...row, review } : row,
+          ) ?? current,
+      );
+    } catch {
+      setReviewError(`Could not update the review mark of ${session.label}.`);
     }
   };
 
@@ -176,7 +168,7 @@ export function SessionList() {
           </p>
         )}
 
-        {[listError, closeError].map(
+        {[listError, closeError, reviewError].map(
           (message) =>
             message && (
               <p
@@ -203,11 +195,14 @@ export function SessionList() {
         ) : (
           <ul className="divide-y divide-github-border rounded-lg border border-github-border">
             {sessions.map((session) => (
-              <li key={session.id} className="flex items-center gap-4 px-4 py-3">
+              <li
+                key={session.id}
+                className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3"
+              >
                 {session.status === 'open' ? (
                   <>
-                    <a href={session.url} className="min-w-0 flex-1 hover:underline">
-                      <span className="block font-mono text-sm text-github-text-secondary">
+                    <a href={session.url} className="min-w-0 flex-1 basis-48 hover:underline">
+                      <span className="block truncate font-mono text-sm text-github-text-secondary">
                         {session.label}
                       </span>
                       {session.title && (
@@ -220,10 +215,15 @@ export function SessionList() {
                     >
                       {new Date(session.createdAt).toLocaleString()}
                     </time>
+                    <ReviewButton
+                      review={session.review}
+                      label={session.label}
+                      onChange={(next) => changeReview(session, next)}
+                    />
                   </>
                 ) : (
-                  <div className="min-w-0 flex-1">
-                    <span className="block font-mono text-sm text-github-text-secondary">
+                  <div className="min-w-0 flex-1 basis-48">
+                    <span className="block truncate font-mono text-sm text-github-text-secondary">
                       {session.label}
                     </span>
                     {session.status === 'restoring' ? (
