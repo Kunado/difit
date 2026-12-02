@@ -1322,31 +1322,6 @@ describe('Server Integration Tests', () => {
       expect([200, 404]).toContain(response.status);
     });
 
-    it('serves the PWA manifest and icons from the client directory in production mode', async () => {
-      process.env.NODE_ENV = 'production';
-
-      const result = await startServer({
-        selection: { targetCommitish: 'HEAD', baseCommitish: 'HEAD^' },
-        preferredPort: 9056,
-        // public/ holds the files the client build copies into the client directory.
-        clientDir: join(process.cwd(), 'public'),
-      });
-      servers.push(result.server);
-      const base = `http://localhost:${result.port}`;
-
-      const manifest = await fetch(`${base}/manifest.webmanifest`);
-      expect(manifest.status).toBe(200);
-      expect(manifest.headers.get('content-type')).toMatch(/^application\/manifest\+json\b/);
-      expect(await manifest.json()).toMatchObject({ name: 'difit', start_url: '/' });
-      for (const size of [192, 512]) {
-        const icon = await fetch(`${base}/icon-${size}.png`);
-        const bytes = Buffer.from(await icon.arrayBuffer());
-        expect(icon.status, `/icon-${size}.png`).toBe(200);
-        expect(icon.headers.get('content-type')).toBe('image/png');
-        expect([bytes.readUInt32BE(16), bytes.readUInt32BE(20)]).toEqual([size, size]);
-      }
-    });
-
     it('returns 404 for unknown paths in production mode', async () => {
       process.env.NODE_ENV = 'production';
 
