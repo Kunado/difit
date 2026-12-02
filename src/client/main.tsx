@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import { HotkeysProvider } from 'react-hotkeys-hook';
 
 import App from './App';
+import { SessionFrame } from './components/SessionFrame';
 import { SessionList } from './components/SessionList';
 import './styles/global.css';
 import { chooseRootView } from './utils/rootView';
@@ -25,7 +26,9 @@ void chooseRootView().then((view) => {
         <SessionList />
       ) : (
         <HotkeysProvider initiallyActiveScopes={['navigation']}>
-          <App />
+          <SessionFrame>
+            <App />
+          </SessionFrame>
         </HotkeysProvider>
       )}
     </React.StrictMode>,
