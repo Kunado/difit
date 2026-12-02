@@ -5,6 +5,12 @@ export function sessionApiUrl(url: string): string {
   return sessionPath !== undefined && url.startsWith('/api/') ? `${sessionPath}${url}` : url;
 }
 
+// The id of the session whose page (/s/<id>/) this is, or undefined on any other page.
+export function currentSessionId(): string | undefined {
+  const sessionPath = SESSION_PATH_PATTERN.exec(window.location.pathname)?.[0];
+  return sessionPath?.slice('/s/'.length);
+}
+
 const routeUrl = <T>(url: string | T): string | T =>
   typeof url === 'string' ? sessionApiUrl(url) : url;
 
