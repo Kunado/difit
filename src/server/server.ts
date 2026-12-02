@@ -62,6 +62,8 @@ interface ServerOptions {
   diffMode?: DiffMode;
   repoPath?: string;
   contextLines?: number;
+  /** The built client to serve in production; next to the server's own folder by default. */
+  clientDir?: string;
 }
 
 const GENERATED_STATUS_CACHE_TTL_MS = 60_000;
@@ -915,7 +917,7 @@ export async function startServer(
 
   if (isProduction) {
     // Find client files relative to the CLI executable location
-    const distPath = join(__dirname, '..', 'client');
+    const distPath = options.clientDir ?? join(__dirname, '..', 'client');
     app.use(express.static(distPath));
   } else {
     app.get('/', (_req, res) => {
