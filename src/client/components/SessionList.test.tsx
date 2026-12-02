@@ -4,6 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SessionList } from './SessionList';
 
+// The review mark as GET /api/sessions reports it.
+interface FakeReview {
+  state: unknown;
+  doneAt?: string;
+  acknowledgedAt?: string;
+}
+
 interface FakeSession {
   id: string;
   url: string;
@@ -11,6 +18,7 @@ interface FakeSession {
   label: string;
   title?: string;
   createdAt: string;
+  review?: FakeReview;
 }
 
 const ALPHA: FakeSession = {
@@ -51,6 +59,7 @@ interface PendingSession {
   prUrl: string;
   label: string;
   error?: string;
+  review?: FakeReview;
 }
 
 const RESTORING: PendingSession = {
@@ -69,13 +78,22 @@ const FAILED: PendingSession = {
 };
 
 // Answers like the multi-session server: GET /api/sessions lists `open`,
-// GET /api/server-info reports `prList.warning`, and DELETE /api/sessions/:id removes the
-// session from the list.
+// GET /api/server-info reports `prList.warning`, DELETE /api/sessions/:id removes the
+// session from the list, and PUT /api/sessions/:id/review sets or clears its review mark.
+// `reviewGate` holds the PUT answers back until it settles.
 function fakeServer(initial: Array<FakeSession | PendingSession>) {
-  const open = [...initial];
+  const open = initial.map((session) => ({ ...session }));
   const requests: RecordedRequest[] = [];
-  const state: { failDeletes: boolean; warning: string | undefined; serverInfoStatus: number } = {
+  const state: {
+    failDeletes: boolean;
+    failReviews: boolean;
+    reviewGate: Promise<void> | undefined;
+    warning: string | undefined;
+    serverInfoStatus: number;
+  } = {
     failDeletes: false,
+    failReviews: false,
+    reviewGate: undefined,
     warning: undefined,
     serverInfoStatus: 200,
   };
@@ -97,6 +115,24 @@ function fakeServer(initial: Array<FakeSession | PendingSession>) {
           },
           state.serverInfoStatus,
         );
+      }
+      const reviewId = /^\/api\/sessions\/([^/]+)\/review$/.exec(url)?.[1];
+      if (method === 'PUT' && reviewId !== undefined) {
+        await state.reviewGate;
+        if (state.failReviews) {
+          return jsonResponse({ error: 'Internal server error' }, 500);
+        }
+        const row = open.find((session) => session.id === reviewId);
+        if (!row) {
+          return jsonResponse({ error: 'Unknown session' }, 404);
+        }
+        const wanted: unknown = JSON.parse(String(init?.body));
+        const review: FakeReview =
+          typeof wanted === 'object' && wanted !== null && Reflect.get(wanted, 'state') === 'done'
+            ? { state: 'done', doneAt: '2026-12-03T00:00:00.000Z' }
+            : { state: 'none' };
+        row.review = review;
+        return jsonResponse({ success: true, id: reviewId, review });
       }
       const id = /^\/api\/sessions\/([^/]+)$/.exec(url)?.[1];
       if (method === 'DELETE' && id !== undefined) {
@@ -490,5 +526,195 @@ describe('SessionList', () => {
     server.state.warning = undefined;
     await act(() => vi.advanceTimersByTimeAsync(5000));
     await waitFor(() => expect(screen.queryByText(/Could not save/)).not.toBeInTheDocument());
+  });
+
+  describe('the review button', () => {
+    const reviewButtonOf = (label: string) =>
+      within(rowOf(label)).getByRole('button', {
+        name: new RegExp(`^(Mark reviewed|Reviewed|Picked up by Bot) ${label}$`),
+      });
+
+    const putsOf = (server: ReturnType<typeof fakeServer>) =>
+      server.requests.filter((request) => request.method === 'PUT');
+
+    const DONE: FakeReview = { state: 'done', doneAt: '2026-12-02T10:00:00.000Z' };
+    const ACKNOWLEDGED: FakeReview = {
+      state: 'acknowledged',
+      doneAt: '2026-12-02T10:00:00.000Z',
+      acknowledgedAt: '2026-12-02T10:05:00.000Z',
+    };
+
+    it('offers to mark a PR with no review mark as reviewed, and marks it with a PUT', async () => {
+      const server = fakeServer([ALPHA, BETA]);
+      const user = userEvent.setup();
+      render(<SessionList />);
+      await screen.findByText(ALPHA.label);
+
+      expect(reviewButtonOf(ALPHA.label)).toHaveTextContent('Mark reviewed');
+      await user.click(reviewButtonOf(ALPHA.label));
+
+      await waitFor(() => expect(reviewButtonOf(ALPHA.label)).toHaveTextContent('Reviewed'));
+      const puts = putsOf(server);
+      expect(puts.map((request) => request.url)).toEqual(['/api/sessions/aaaaaaaaaaaaaaaa/review']);
+      expect(JSON.parse(String(puts[0]?.body))).toEqual({ state: 'done' });
+      // The server only takes session writes as JSON, which a cross-site form cannot send.
+      expect(puts[0]?.headers.get('Content-Type')).toBe('application/json');
+      // Another row is left alone.
+      expect(reviewButtonOf(BETA.label)).toHaveTextContent('Mark reviewed');
+    });
+
+    it('shows a reviewed PR as Reviewed, and clears the mark with {"state":"none"}', async () => {
+      const server = fakeServer([{ ...ALPHA, review: DONE }]);
+      const user = userEvent.setup();
+      render(<SessionList />);
+      await screen.findByText(ALPHA.label);
+
+      expect(reviewButtonOf(ALPHA.label)).toHaveTextContent('Reviewed');
+      await user.click(reviewButtonOf(ALPHA.label));
+
+      await waitFor(() => expect(reviewButtonOf(ALPHA.label)).toHaveTextContent('Mark reviewed'));
+      expect(JSON.parse(String(putsOf(server)[0]?.body))).toEqual({ state: 'none' });
+    });
+
+    it('shows a PR a bot has picked up, and lets the user take it back to not reviewed', async () => {
+      const server = fakeServer([{ ...ALPHA, review: ACKNOWLEDGED }]);
+      const user = userEvent.setup();
+      render(<SessionList />);
+      await screen.findByText(ALPHA.label);
+
+      expect(reviewButtonOf(ALPHA.label)).toHaveTextContent('Picked up by Bot');
+      await user.click(reviewButtonOf(ALPHA.label));
+
+      await waitFor(() => expect(reviewButtonOf(ALPHA.label)).toHaveTextContent('Mark reviewed'));
+      expect(JSON.parse(String(putsOf(server)[0]?.body))).toEqual({ state: 'none' });
+    });
+
+    it('treats a missing or unknown review as not reviewed', async () => {
+      fakeServer([
+        ALPHA,
+        { ...BETA, review: { state: 'in-progress' } },
+        { ...ALPHA, id: 'eeeeeeeeeeeeeeee', label: 'octo/eps#5', review: { state: 7 } },
+      ]);
+
+      render(<SessionList />);
+
+      await screen.findByText(ALPHA.label);
+      for (const label of [ALPHA.label, BETA.label, 'octo/eps#5']) {
+        expect(reviewButtonOf(label)).toHaveTextContent('Mark reviewed');
+      }
+    });
+
+    it('is only on open rows, not on restoring or failed ones', async () => {
+      fakeServer([ALPHA, RESTORING, FAILED]);
+
+      render(<SessionList />);
+
+      await screen.findByText(ALPHA.label);
+      expect(reviewButtonOf(ALPHA.label)).toBeInTheDocument();
+      for (const label of [RESTORING.label, FAILED.label]) {
+        expect(
+          within(rowOf(label)).queryByRole('button', { name: /reviewed|Picked up/i }),
+        ).not.toBeInTheDocument();
+      }
+    });
+
+    it('sits beside the review page link, not inside it, and keeps the link names apart', async () => {
+      fakeServer([ALPHA]);
+
+      render(<SessionList />);
+
+      const reviewLink = await screen.findByRole('link', { name: /octo\/alpha#1/ });
+      const button = reviewButtonOf(ALPHA.label);
+      expect(reviewLink).not.toContainElement(button);
+      expect(button.closest('a')).toBeNull();
+      expect(button.parentElement).toBe(reviewLink.parentElement);
+      expect(button.parentElement?.tagName).toBe('LI');
+      expect(screen.getAllByRole('link', { name: /octo\/alpha#1/ })).toEqual([reviewLink]);
+    });
+
+    it('sends one PUT while one is in flight, and disables the button meanwhile', async () => {
+      const server = fakeServer([ALPHA]);
+      let release: () => void = () => {};
+      server.state.reviewGate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const user = userEvent.setup();
+      render(<SessionList />);
+      await screen.findByText(ALPHA.label);
+
+      await user.click(reviewButtonOf(ALPHA.label));
+      await user.click(reviewButtonOf(ALPHA.label));
+
+      expect(reviewButtonOf(ALPHA.label)).toBeDisabled();
+      expect(putsOf(server)).toHaveLength(1);
+
+      release();
+      await waitFor(() => expect(reviewButtonOf(ALPHA.label)).toHaveTextContent('Reviewed'));
+      expect(reviewButtonOf(ALPHA.label)).toBeEnabled();
+      expect(putsOf(server)).toHaveLength(1);
+    });
+
+    it('keeps the state and says so when the server fails to save the mark', async () => {
+      const server = fakeServer([ALPHA]);
+      server.state.failReviews = true;
+      const user = userEvent.setup();
+      render(<SessionList />);
+      await screen.findByText(ALPHA.label);
+
+      await user.click(reviewButtonOf(ALPHA.label));
+
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'Could not update the review mark of octo/alpha#1.',
+      );
+      expect(reviewButtonOf(ALPHA.label)).toHaveTextContent('Mark reviewed');
+      expect(reviewButtonOf(ALPHA.label)).toBeEnabled();
+
+      // A retry that works clears the message.
+      server.state.failReviews = false;
+      await user.click(reviewButtonOf(ALPHA.label));
+      await waitFor(() => expect(reviewButtonOf(ALPHA.label)).toHaveTextContent('Reviewed'));
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('picks up a bot taking the mark by polling', async () => {
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+      const server = fakeServer([{ ...ALPHA, review: DONE }]);
+      render(<SessionList />);
+      await screen.findByText(ALPHA.label);
+      expect(reviewButtonOf(ALPHA.label)).toHaveTextContent('Reviewed');
+
+      const row = server.open[0];
+      if (row) {
+        row.review = ACKNOWLEDGED;
+      }
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+
+      await waitFor(() =>
+        expect(reviewButtonOf(ALPHA.label)).toHaveTextContent('Picked up by Bot'),
+      );
+    });
+  });
+
+  describe('on a narrow screen', () => {
+    it('lets the row wrap and the long texts shrink, instead of squeezing the right side', async () => {
+      fakeServer([{ ...ALPHA, title: 'A very long title '.repeat(10) }]);
+
+      render(<SessionList />);
+
+      await screen.findByText(ALPHA.label);
+      const row = rowOf(ALPHA.label);
+      expect(row).toHaveClass('flex-wrap');
+      // The label and the title truncate, within a link that may shrink.
+      expect(screen.getByText(ALPHA.label)).toHaveClass('truncate');
+      expect(screen.getByText(ALPHA.label).closest('a')).toHaveClass('min-w-0');
+      // The buttons and links on the right keep their size and move to the next line instead.
+      for (const element of [
+        within(row).getByRole('button', { name: /^Mark reviewed/ }),
+        within(row).getByRole('link', { name: 'GitHub' }),
+        within(row).getByRole('button', { name: /^Close/ }),
+      ]) {
+        expect(element).toHaveClass('shrink-0');
+      }
+    });
   });
 });

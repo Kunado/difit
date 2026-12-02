@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { installSessionApiRouting, sessionApiUrl } from './sessionApi';
+import { currentSessionId, installSessionApiRouting, sessionApiUrl } from './sessionApi';
 
 const SESSION = '/s/0123456789abcdef';
 
@@ -126,5 +126,32 @@ describe('sessionApiUrl', () => {
 
     expect(sessionApiUrl('/api/blob/a.png?ref=HEAD')).toBe(`${SESSION}/api/blob/a.png?ref=HEAD`);
     expect(sessionApiUrl('/assets/logo.svg')).toBe('/assets/logo.svg');
+  });
+});
+
+describe('currentSessionId', () => {
+  it('is the id of the session page the browser is on', () => {
+    window.history.replaceState(null, '', `${SESSION}/`);
+    expect(currentSessionId()).toBe('0123456789abcdef');
+
+    window.history.replaceState(null, '', `${SESSION}?x=1#top`);
+    expect(currentSessionId()).toBe('0123456789abcdef');
+
+    window.history.replaceState(null, '', `${SESSION}/api/diff`);
+    expect(currentSessionId()).toBe('0123456789abcdef');
+  });
+
+  it('is undefined anywhere else: the list, a single-mode page, or a path that only looks like a session', () => {
+    for (const pathname of [
+      '/',
+      '/s/',
+      '/s/xyz/',
+      '/s/0123456789abcde/',
+      '/s/0123456789abcdef0/',
+      '/x/s/0123456789abcdef/',
+    ]) {
+      window.history.replaceState(null, '', pathname);
+      expect(currentSessionId(), pathname).toBeUndefined();
+    }
   });
 });
