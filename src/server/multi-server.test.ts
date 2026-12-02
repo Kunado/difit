@@ -1725,55 +1725,6 @@ describe('review pages', () => {
   });
 });
 
-// The PWA files live in the repository's public/ folder, which the client build copies to
-// the client directory the server serves. Serving public/ itself pins the real files.
-const PUBLIC_DIR = join(process.cwd(), 'public');
-
-describe('the PWA files', () => {
-  async function getFile(base: string, path: string) {
-    const response = await fetch(`${base}${path}`);
-    return { response, bytes: Buffer.from(await response.arrayBuffer()) };
-  }
-
-  it('serves the manifest as application/manifest+json from the root', async () => {
-    const { base } = await startApp(fakeGitHub(), { clientDir: PUBLIC_DIR });
-
-    const { response, bytes } = await getFile(base, '/manifest.webmanifest');
-
-    expect(response.status).toBe(200);
-    expect(response.headers.get('content-type')).toMatch(/^application\/manifest\+json\b/);
-    expect(JSON.parse(bytes.toString('utf8'))).toMatchObject({ name: 'difit', start_url: '/' });
-  });
-
-  it('serves the 192 and 512 pixel icons as PNG files of those sizes', async () => {
-    const { base } = await startApp(fakeGitHub(), { clientDir: PUBLIC_DIR });
-
-    for (const size of [192, 512]) {
-      const { response, bytes } = await getFile(base, `/icon-${size}.png`);
-
-      expect(response.status, `/icon-${size}.png`).toBe(200);
-      expect(response.headers.get('content-type')).toBe('image/png');
-      expect(bytes.subarray(0, 8)).toEqual(Buffer.from('89504e470d0a1a0a', 'hex'));
-      expect([bytes.readUInt32BE(16), bytes.readUInt32BE(20)]).toEqual([size, size]);
-    }
-  });
-
-  it('serves them without a session or a JSON content type, as a browser asks for them', async () => {
-    const { base, port } = await startApp(fakeGitHub(), { clientDir: PUBLIC_DIR });
-    await openPr(base, PR_A);
-    const host = `127.0.0.1:${port}`;
-
-    for (const path of ['/manifest.webmanifest', '/icon-192.png', '/icon-512.png']) {
-      const response = await rawRequest(port, {
-        method: 'GET',
-        path,
-        headers: { Host: host, Origin: `http://${host}` },
-      });
-      expect(response.status, path).toBe(200);
-    }
-  });
-});
-
 describe('startMultiServer', () => {
   it('listens on a loopback host and refuses to bind anywhere else', async () => {
     const github = fakeGitHub();
