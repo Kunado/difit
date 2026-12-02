@@ -312,9 +312,13 @@ describe('SessionList', () => {
     });
 
     it('is left out for a row without a prUrl or with one that is not http or https', async () => {
-      const { prUrl: _prUrl, ...withoutPrUrl } = ALPHA;
       fakeServer([
-        { ...withoutPrUrl, id: '1111111111111111', label: 'octo/none#1' } as FakeSession,
+        {
+          ...ALPHA,
+          id: '1111111111111111',
+          label: 'octo/none#1',
+          prUrl: undefined,
+        } as unknown as FakeSession,
         { ...ALPHA, id: '2222222222222222', label: 'octo/js#2', prUrl: 'javascript:alert(1)' },
         { ...ALPHA, id: '3333333333333333', label: 'octo/ftp#3', prUrl: 'ftp://example.com/x' },
         { ...ALPHA, id: '4444444444444444', label: 'octo/num#4', prUrl: 42 as unknown as string },
