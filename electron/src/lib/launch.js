@@ -28,10 +28,41 @@ export function classifyProbe(probe) {
   }
 }
 
+// The code of a failed request. localhost may fail as an AggregateError (IPv6 and IPv4) with no
+// code of its own: its errors then count when they all share one.
+export function probeErrorCode(error) {
+  if (typeof error?.code === 'string') {
+    return error.code;
+  }
+  const codes = Array.isArray(error?.errors) ? error.errors.map((one) => one?.code) : [];
+  if (
+    codes.length > 0 &&
+    typeof codes[0] === 'string' &&
+    codes.every((code) => code === codes[0])
+  ) {
+    return codes[0];
+  }
+  return 'ERROR';
+}
+
+// Signal 0 only asks: ESRCH says the process is gone; EPERM says it lives (another user's).
+export function isProcessAlive(pid, kill = (target, signal) => process.kill(target, signal)) {
+  try {
+    kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code !== 'ESRCH';
+  }
+}
+
 // state: the parsed server.json or null. probe: classifyProbe of the state's port.
 // pidMatches: the server on that port is the one the state names.
-export function decideLaunch({ state, probe, pidMatches }) {
+// pidAlive: the process the state names lives (when it is not given, it is taken to live).
+export function decideLaunch({ state, probe, pidMatches, pidAlive = true }) {
   if (!state) {
+    return { action: 'start' };
+  }
+  if (!pidAlive) {
     return { action: 'start' };
   }
   if (probe === 'difit-multi' && pidMatches) {

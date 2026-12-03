@@ -5,6 +5,8 @@ import {
   classifyProbe,
   decideLaunch,
   isDifitMultiServer,
+  isProcessAlive,
+  probeErrorCode,
   parseServeOutput,
 } from '../src/lib/launch.js';
 
@@ -102,4 +104,43 @@ test('rejects output without that JSON', () => {
   ]) {
     assert.equal(parseServeOutput(out), null, out);
   }
+});
+
+test('starts when the pid of the state file is gone, even if the port gives no answer', () => {
+  assert.deepEqual(
+    decideLaunch({ state: STATE, probe: 'no-answer', pidMatches: false, pidAlive: false }),
+    { action: 'start' },
+  );
+  assert.deepEqual(
+    decideLaunch({ state: STATE, probe: 'other', pidMatches: false, pidAlive: false }),
+    { action: 'start' },
+  );
+  assert.equal(
+    decideLaunch({ state: STATE, probe: 'no-answer', pidMatches: false, pidAlive: true }).action,
+    'error',
+  );
+});
+
+test('a pid is alive unless signal 0 says there is no such process (EPERM: it lives)', () => {
+  const killWith = (code) => () => {
+    throw Object.assign(new Error(code), { code });
+  };
+  assert.equal(
+    isProcessAlive(321, () => true),
+    true,
+  );
+  assert.equal(isProcessAlive(321, killWith('ESRCH')), false);
+  assert.equal(isProcessAlive(321, killWith('EPERM')), true);
+  assert.equal(isProcessAlive(321, killWith('EINVAL')), true);
+});
+
+test('the code of a failed probe: its own, or the one all the errors of an AggregateError share', () => {
+  const refused = Object.assign(new Error('r'), { code: 'ECONNREFUSED' });
+  assert.equal(probeErrorCode(refused), 'ECONNREFUSED');
+  assert.equal(probeErrorCode(new AggregateError([refused, refused])), 'ECONNREFUSED');
+  const timeout = Object.assign(new Error('t'), { code: 'ETIMEDOUT' });
+  assert.equal(probeErrorCode(new AggregateError([refused, timeout])), 'ERROR');
+  assert.equal(probeErrorCode(new AggregateError([])), 'ERROR');
+  assert.equal(probeErrorCode(new Error('x')), 'ERROR');
+  assert.equal(probeErrorCode(undefined), 'ERROR');
 });

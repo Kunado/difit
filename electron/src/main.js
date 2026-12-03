@@ -12,7 +12,14 @@ import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, ipcMain, Menu, shell } from 'electron';
 
 import { errorInfo, errorPageHtml } from './lib/errors.js';
-import { classifyProbe, decideLaunch, isDifitMultiServer, parseServeOutput } from './lib/launch.js';
+import {
+  classifyProbe,
+  decideLaunch,
+  isDifitMultiServer,
+  isProcessAlive,
+  parseServeOutput,
+  probeErrorCode,
+} from './lib/launch.js';
 import { allowedOrigins, linkTarget } from './lib/links.js';
 import { serverEnv, serverPath } from './lib/path-env.js';
 import { recoveredUrl } from './lib/recovery.js';
@@ -92,13 +99,13 @@ function probe(origin) {
         response.on('end', () =>
           resolve({ status: response.statusCode, body: Buffer.concat(chunks).toString('utf8') }),
         );
-        response.on('error', (error) => resolve({ error: error.code || 'ERROR' }));
+        response.on('error', (error) => resolve({ error: probeErrorCode(error) }));
       },
     );
     request.on('timeout', () =>
       request.destroy(Object.assign(new Error('timeout'), { code: 'TIMEOUT' })),
     );
-    request.on('error', (error) => resolve({ error: error.code || 'ERROR' }));
+    request.on('error', (error) => resolve({ error: probeErrorCode(error) }));
   });
 }
 
@@ -119,7 +126,7 @@ async function lookup() {
       pidMatches = false;
     }
   }
-  return decideLaunch({ state, probe: kind, pidMatches });
+  return decideLaunch({ state, probe: kind, pidMatches, pidAlive: isProcessAlive(state.pid) });
 }
 
 // What a Dock-launched app does not have: the PATH the login shell sets up.
