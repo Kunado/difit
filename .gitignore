@@ -55,3 +55,7 @@ openspec/
 # VS Code extension artifacts
 packages/vscode/*.vsix
 packages/vscode/.cache/
+
+# Electron launcher: written by electron/scripts/package.js
+electron/difit-repo.json
+electron/assets/icon.icns
