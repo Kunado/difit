@@ -20,7 +20,13 @@ export function serverPath({ pathEnv, shellPath, ghBin }) {
 }
 
 // ELECTRON_RUN_AS_NODE is for the server only: with it, the Electron binary runs the CLI as
-// Node. The app's own env is not changed.
-export function serverEnv({ env, path }) {
-  return { ...env, PATH: path, ELECTRON_RUN_AS_NODE: '1' };
+// Node. The app's own env is not changed. DIFIT_APP_CLI names the CLI that serve-entry.js runs:
+// it is in the env (not in the arguments) so the server's own background child gets it too.
+export function serverEnv({ env, path, cli }) {
+  const copy = { ...env, PATH: path, ELECTRON_RUN_AS_NODE: '1' };
+  delete copy.DIFIT_APP_CLI;
+  if (cli) {
+    copy.DIFIT_APP_CLI = cli;
+  }
+  return copy;
 }

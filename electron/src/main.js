@@ -22,6 +22,7 @@ import { closeAction, healthStep } from './lib/window.js';
 
 const NAME = 'difit';
 const here = path.dirname(fileURLToPath(import.meta.url));
+const SERVE_ENTRY = path.join(here, 'serve-entry.js');
 const env = process.env;
 
 const PROBE_TIMEOUT_MS = 2000;
@@ -134,7 +135,7 @@ function loginShellPath() {
 }
 
 // `difit serve --background --no-open` of the clone, run as Node by the Electron binary
-// (ELECTRON_RUN_AS_NODE, in the child's env only). The server it leaves is detached from
+// (ELECTRON_RUN_AS_NODE, in the child's env only) through serve-entry.js. The server it leaves is detached from
 // the app: it has its own life.
 async function startServer() {
   const dir = resolveRepoDir({
@@ -153,9 +154,9 @@ async function startServer() {
   const result = await new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
-    const child = spawn(process.execPath, [repo.cli, 'serve', '--background', '--no-open'], {
+    const child = spawn(process.execPath, [SERVE_ENTRY, 'serve', '--background', '--no-open'], {
       cwd: dir,
-      env: serverEnv({ env, path: searchPath }),
+      env: serverEnv({ env, path: searchPath, cli: repo.cli }),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     const timer = setTimeout(() => {
