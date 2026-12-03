@@ -164,7 +164,7 @@ pnpm run package   # electron/dist/difit-darwin-arm64/difit.app
 - Closing the window (red button, Cmd+W) only hides it. Clicking the Dock icon shows it again, and restarts the server if it has stopped.
 - Cmd+Q quits the app but leaves the server running. Stop it with `difit stop`.
 - Links to other sites open in your default browser. Only the server's own `127.0.0.1` / `localhost` address stays in the window.
-- When the server cannot be reached or started (no clone, no `dist/cli/index.js`, a stopped server), the window shows the cause, what to do, and a retry button. The menu has Reload and Reconnect or Restart the Server.
+- A stopped server is started again by itself. When it cannot be reached or started (no clone, no `dist/cli/index.js`, a server that does not answer), the window shows the cause, what to do, and a retry button. The View menu has PR List (Cmd+Shift+L), Reload, and Reconnect or Restart the Server. After a restart the window returns to the PR page it showed, or to the list when that PR did not come back.
 - The app is not signed. On the first launch you may need to right-click it and choose Open.
 - To uninstall, delete `difit.app` and `electron/dist`. The app data is in `~/Library/Application Support/difit`. `~/.difit` belongs to the difit server and is not touched.
 - Tests: `cd electron && pnpm test` (Node's built-in `node --test`). Development: `DIFIT_REPO_DIR=<clone> pnpm start`.
