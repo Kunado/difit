@@ -22,7 +22,7 @@ import {
 } from './lib/launch.js';
 import { allowedOrigins, linkTarget } from './lib/links.js';
 import { serverEnv, serverPath } from './lib/path-env.js';
-import { recoveredUrl } from './lib/recovery.js';
+import { recoveredUrl, sessionPageState } from './lib/recovery.js';
 import { checkRepo, REPO_CONFIG_FILE, resolveRepoDir } from './lib/repo.js';
 import { parseServerState, serverOrigin, serverStatePath } from './lib/server-state.js';
 import { closeAction, healthStep } from './lib/window.js';
@@ -37,6 +37,8 @@ const PROBE_MAX_BYTES = 1024 * 1024;
 const START_TIMEOUT_MS = 30_000;
 const LOGIN_SHELL_TIMEOUT_MS = 5000;
 const HEALTH_INTERVAL_MS = 5000;
+const RESTORE_WAIT_MS = 15_000;
+const RESTORE_POLL_MS = 500;
 
 // For checking the app: they change nothing unless set.
 const HIDDEN = env.DIFIT_APP_HIDDEN === '1';
@@ -107,6 +109,54 @@ function probe(origin) {
     );
     request.on('error', (error) => resolve({ error: probeErrorCode(error) }));
   });
+}
+
+// GET /api/sessions: its `sessions`, or undefined when the read did not work.
+function readSessions(origin) {
+  return new Promise((resolve) => {
+    const request = http.get(
+      `${origin}/api/sessions`,
+      { agent: false, timeout: PROBE_TIMEOUT_MS },
+      (response) => {
+        const chunks = [];
+        let size = 0;
+        response.on('data', (chunk) => {
+          size += chunk.length;
+          if (size > PROBE_MAX_BYTES) {
+            request.destroy();
+          } else {
+            chunks.push(chunk);
+          }
+        });
+        response.on('end', () => {
+          try {
+            resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')).sessions);
+          } catch {
+            resolve(undefined);
+          }
+        });
+        response.on('error', () => resolve(undefined));
+      },
+    );
+    request.on('timeout', () => request.destroy());
+    request.on('error', () => resolve(undefined));
+  });
+}
+
+// The page to come back to: the one that was open, or the list when it is a PR page whose
+// session does not come back (it waits for the restore of the server's PRs for a while).
+async function pageAfterRestart(origin) {
+  const deadline = Date.now() + RESTORE_WAIT_MS;
+  for (;;) {
+    const state = sessionPageState(lastUrl, await readSessions(origin));
+    if (state === 'none' || state === 'open') {
+      return recoveredUrl(lastUrl, origin);
+    }
+    if (state === 'gone' || Date.now() >= deadline) {
+      return `${origin}/`;
+    }
+    await new Promise((resolve) => setTimeout(resolve, RESTORE_POLL_MS));
+  }
 }
 
 // Reads server.json and asks its port: attach, start, or an error to show.
@@ -235,7 +285,7 @@ function recover() {
     showingError = false;
     currentOrigin = result.origin;
     health = { failures: 0 };
-    await win?.loadURL(recoveredUrl(lastUrl, result.origin)).catch(() => {});
+    await win?.loadURL(await pageAfterRestart(result.origin)).catch(() => {});
   })().finally(() => {
     recovering = null;
   });
