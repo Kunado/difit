@@ -367,10 +367,23 @@ function buildMenu() {
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
       { role: 'appMenu' },
+      // fileMenu holds Close Window (Cmd+W), which hides the window.
+      { role: 'fileMenu' },
       { role: 'editMenu' },
       {
         label: 'View',
         submenu: [
+          {
+            label: 'PR List',
+            accelerator: 'CmdOrCtrl+Shift+L',
+            click: () => {
+              if (currentOrigin && !showingError) {
+                void win?.loadURL(`${currentOrigin}/`).catch(() => {});
+              } else {
+                void recover();
+              }
+            },
+          },
           { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: reload },
           {
             label: 'Reconnect or Restart the Server',
