@@ -20,6 +20,8 @@
     "dist/**",
     "build/**",
     "node_modules/**",
+    "electron/dist/**",
+    "electron/node_modules/**",
     "public/**",
     "tests/**",
     "scripts/**",
@@ -67,6 +69,17 @@
     "typescript/triple-slash-reference": "off"
   },
   "overrides": [
+    {
+      "files": ["electron/**/*.js", "electron/**/*.cjs"],
+      "rules": {
+        "typescript/no-unsafe-assignment": "off",
+        "typescript/no-unsafe-member-access": "off",
+        "typescript/no-unsafe-argument": "off",
+        "typescript/no-unsafe-call": "off",
+        "typescript/no-unsafe-return": "off",
+        "typescript/no-floating-promises": "off"
+      }
+    },
     {
       "files": ["**/*.test.ts", "**/*.test.tsx"],
       "rules": {

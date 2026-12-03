@@ -122,7 +122,7 @@ Tools can add a PR without the CLI by sending `POST /api/sessions` with `{"prUrl
 
 The list at `/` shows each open PR with its title, a `GitHub` link to the PR on GitHub (it opens in a new tab), a review button, and a `Close` button. A PR that is still being reopened (Restoring…) has no page yet, and one that could not be reopened (Failed) shows the error; neither has a review button. The list is polled, so a PR added, closed, or marked elsewhere shows up within a few seconds.
 
-Each review page at `/s/<id>/` has a bar above the diff with `← PRs` (back to the list), `GitHub` (the PR on GitHub), and the same review button. A single-review server (`difit .`, stdin, `--standalone`) has no such bar, and neither has the list at `/`.
+Each review page at `/s/<id>/` has a bar above the diff with `← PRs` (back to the list), `GitHub` (the PR on GitHub), and the same review button. A single-review server (`difit .`, stdin, `--standalone`) has no such bar, and neither does the list at `/`.
 
 ### Review Marks and Bots
 
@@ -130,7 +130,7 @@ The review button marks a PR as reviewed:
 
 - `Mark reviewed`: no mark yet. A click marks the PR as reviewed.
 - `Reviewed`: marked as reviewed. A click clears the mark.
-- `Picked up by Bot`: a bot took the mark (see below). A click clears the mark, so the PR is not reviewed again.
+- `Picked up by Bot`: a bot took the mark (see below). A click sets it back to `none` (`Mark reviewed`), and you can mark the PR again if needed.
 
 The mark is kept in `prs.json` (as the `review` field of the PR), so it survives a restart, and it goes away with the PR when the PR is closed. The server has the same marks in `GET /api/sessions` and sets them with `PUT /api/sessions/:id/review` (`{"state": "done"}` or `{"state": "none"}`).
 
@@ -143,6 +143,31 @@ difit review ack --pr https://github.com/owner/repo/pull/123
 
 - `difit review list [--done] [--json]` lists the PRs of the running server, nothing (`[]` with `--json`, exit code 0) when no server is running. `--done` keeps the open PRs marked as reviewed that no bot took yet. `--json` prints `[{ "url", "id", "label", "doneAt", "commentCount", "state" }]`: `url` is the GitHub PR URL, `commentCount` the number of comments the server holds for the PR, and `doneAt` the time of the mark, which a bot can use to tell one marking from the next (marking a PR again sets a new `doneAt`).
 - `difit review ack --pr <url>` takes the mark of that PR (`Picked up by Bot`, and the PR leaves `list --done`). It exits with code 1 when the PR is not marked as reviewed, which includes a second `ack`.
+
+### Desktop App (macOS)
+
+`electron/` is a thin Electron launcher for the multi-PR server. It is an independent package (its own `package.json` and `pnpm-lock.yaml`), and the `.app` does not bundle difit or its `node_modules`. It runs `dist/cli/index.js` of a local clone of this repository.
+
+Build the clone first, then the app (macOS arm64, unsigned):
+
+```bash
+pnpm run build
+cd electron
+pnpm install --frozen-lockfile
+pnpm run package   # electron/dist/difit-darwin-arm64/difit.app
+```
+
+- `difit-repo.json` (written by `pnpm run package`) holds the clone the app runs. It defaults to `/Users/naoki.saruta/dev/src/github.com/kunado/difit`. Set `DIFIT_REPO_DIR` when you build to write another path.
+- `DIFIT_REPO_DIR` at run time takes priority over `difit-repo.json`. `DIFIT_CONFIG_DIR` is passed to the server as it is.
+- Only one app instance runs; a second launch shows the existing window.
+- The app reads `server.json` in the config directory (`~/.difit` by default) and `GET /api/server-info`. It joins a running multi-PR server and opens `/`. If there is none, it starts `difit serve --background --no-open` from the clone, with `PATH` extended by your login shell, `/opt/homebrew/bin`, `/usr/local/bin`, and the directory of `GH_BIN`.
+- Closing the window (red button, Cmd+W) only hides it. Clicking the Dock icon shows it again, and restarts the server if it has stopped.
+- Cmd+Q quits the app but leaves the server running. Stop it with `difit stop`.
+- Links to other sites open in your default browser. Only the server's own `127.0.0.1` / `localhost` address stays in the window.
+- A stopped server is started again by itself. When it cannot be reached or started (no clone, no `dist/cli/index.js`, a server that does not answer), the window shows the cause, what to do, and a retry button. The View menu has PR List (Cmd+Shift+L), Reload, and Reconnect or Restart the Server. After a restart the window returns to the PR page it showed, or to the list when that PR did not come back.
+- The app is not signed. On the first launch you may need to right-click it and choose Open.
+- To uninstall, delete `difit.app` and `electron/dist`. The app data is in `~/Library/Application Support/difit`. `~/.difit` belongs to the difit server and is not touched.
+- Tests: `cd electron && pnpm test` (Node's built-in `node --test`). Development: `DIFIT_REPO_DIR=<clone> pnpm start`.
 
 ### Comments on a Running Server
 

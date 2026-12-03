@@ -1,0 +1,17 @@
+{
+  "name": "difit-electron",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A thin Electron launcher for the difit multi-PR server",
+  "type": "module",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "package": "node scripts/package.js"
+  },
+  "devDependencies": {
+    "@electron/packager": "20.3.0",
+    "electron": "45.4.1"
+  }
+}

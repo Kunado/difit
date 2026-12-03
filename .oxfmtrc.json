@@ -26,6 +26,6 @@
     ".claude/**",
     "public/**",
     "docs/syntax-sample/**",
-    "pnpm-lock.yaml"
+    "**/pnpm-lock.yaml"
   ]
 }
